@@ -5,7 +5,7 @@ plugins {
 
 android {
     namespace = "com.ehmarquez.ehlauncher"
-    compileSdk = 36
+    compileSdk = 37
 
     defaultConfig {
         applicationId = "com.ehmarquez.ehlauncher"
