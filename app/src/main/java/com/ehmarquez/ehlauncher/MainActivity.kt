@@ -6,7 +6,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
-import com.ehmarquez.ehlauncher.ui.LauncherScreen
+import com.ehmarquez.ehlauncher.ui.LauncherRoot
 import com.ehmarquez.ehlauncher.ui.LauncherTheme
 
 class MainActivity : ComponentActivity() {
@@ -18,7 +18,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             LauncherTheme {
-                LauncherScreen(viewModel)
+                LauncherRoot(viewModel)
             }
         }
     }
