@@ -63,4 +63,41 @@ class HomeLayoutTest {
         val l = HomeLayout.parse(text, 2, 2)
         assertEquals(listOf("a", "e"), l.items.map { it.key })
     }
+
+    @Test fun movingToEmptyCell() {
+        val l = small.withApp("a").withApp("b").moved("a", 0, 1, 1)
+        assertEquals(HomeItem("a", 0, 1, 1), l.itemAt(0, 1, 1))
+        assertNull(l.itemAt(0, 0, 0))
+        assertEquals(HomeItem("b", 0, 1, 0), l.itemAt(0, 1, 0))
+    }
+
+    @Test fun movingOntoAnotherIconSwapsThem() {
+        val l = small.withApp("a").withApp("b").moved("a", 0, 1, 0)
+        assertEquals(HomeItem("a", 0, 1, 0), l.itemAt(0, 1, 0))
+        assertEquals(HomeItem("b", 0, 0, 0), l.itemAt(0, 0, 0))
+    }
+
+    @Test fun movingToTheDockAndBack() {
+        val docked = small.withApp("a").moved("a", HomeLayout.DOCK, 1, 0)
+        assertEquals(HomeItem("a", HomeLayout.DOCK, 1, 0), docked.itemAt(HomeLayout.DOCK, 1, 0))
+        assertEquals(1, docked.pageCount)
+        // Dock icons never take a grid cell, so the next app lands in the first one.
+        assertEquals(HomeItem("b", 0, 0, 0), docked.withApp("b").itemAt(0, 0, 0))
+        val back = docked.moved("a", 0, 1, 1)
+        assertEquals(HomeItem("a", 0, 1, 1), back.itemAt(0, 1, 1))
+    }
+
+    @Test fun invalidMovesChangeNothing() {
+        val l = small.withApp("a")
+        assertSame(l, l.moved("a", 0, 5, 0))
+        assertSame(l, l.moved("a", 3, 0, 0))
+        assertSame(l, l.moved("a", HomeLayout.DOCK, 0, 1))
+        assertSame(l, l.moved("missing", 0, 1, 1))
+        assertSame(l, l.moved("a", 0, 0, 0))
+    }
+
+    @Test fun dockSurvivesSaving() {
+        val l = small.withApp("a").moved("a", HomeLayout.DOCK, 1, 0)
+        assertEquals(l, HomeLayout.parse(l.serialize(), 2, 2))
+    }
 }

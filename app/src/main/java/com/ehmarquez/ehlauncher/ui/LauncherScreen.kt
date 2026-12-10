@@ -14,6 +14,19 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.layout.offset
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.unit.IntOffset
+import com.ehmarquez.ehlauncher.home.HomeLayout
+import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -110,43 +123,135 @@ fun LauncherRoot(vm: LauncherViewModel) {
 
 // ---------------------------------------------------------------- Home
 
+/** An icon being dragged: its key and where the finger is, in screen coordinates. */
+private class DragState {
+    var key by mutableStateOf<String?>(null)
+    var pos by mutableStateOf(Offset.Zero)
+    var travel by mutableFloatStateOf(0f)
+
+    /** False for a plain long-press, which opens the icon's menu instead of moving it. */
+    val moved: Boolean get() = travel > 24f
+}
+
 @Composable
 private fun HomeScreen(vm: LauncherViewModel) {
     val home by vm.home.collectAsStateWithLifecycle()
     val layout = home.layout
     val pagerState = rememberPagerState(pageCount = { layout.pageCount })
-    val swipeThreshold = with(LocalDensity.current) { 72.dp.toPx() }
+    val density = LocalDensity.current
+    val swipeThreshold = with(density) { 72.dp.toPx() }
+    val edgeZone = with(density) { 40.dp.toPx() }
+    val gridPadding = with(density) { 8.dp.toPx() }
+    val drag = remember { DragState() }
+    var gridBounds by remember { mutableStateOf(Rect.Zero) }
+    var dockBounds by remember { mutableStateOf(Rect.Zero) }
 
-    Column(
-        Modifier
-            .fillMaxSize()
-            .safeDrawingPadding()
-            // Swipe up anywhere on the home screen opens the drawer. Sideways swipes still go to the pager.
-            .pointerInput(Unit) {
-                var total = 0f
-                detectVerticalDragGestures(
-                    onDragStart = { total = 0f },
-                    onDragEnd = { if (total < -swipeThreshold) vm.openDrawer() },
-                    onDragCancel = { total = 0f },
-                ) { _, dy -> total += dy }
+    fun drop() {
+        val key = drag.key ?: return
+        val p = drag.pos
+        when {
+            dockBounds.contains(p) -> {
+                val col = ((p.x - dockBounds.left) / (dockBounds.width / layout.columns)).toInt()
+                vm.moveOnHome(key, HomeLayout.DOCK, col.coerceIn(0, layout.columns - 1), 0)
             }
-    ) {
-        HorizontalPager(state = pagerState, modifier = Modifier.weight(1f).fillMaxWidth()) { page ->
-            Column(Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 8.dp)) {
-                for (row in 0 until layout.rows) {
-                    Row(Modifier.weight(1f).fillMaxWidth()) {
-                        for (col in 0 until layout.columns) {
-                            Box(Modifier.weight(1f).fillMaxSize(), contentAlignment = Alignment.Center) {
-                                val item = layout.itemAt(page, col, row)
-                                val app = item?.let { home.apps[it.key] }
-                                if (app != null) HomeIcon(app, vm)
+            gridBounds.contains(p) -> {
+                val cellW = (gridBounds.width - 2 * gridPadding) / layout.columns
+                val cellH = (gridBounds.height - 2 * gridPadding) / layout.rows
+                val col = ((p.x - gridBounds.left - gridPadding) / cellW).toInt().coerceIn(0, layout.columns - 1)
+                val row = ((p.y - gridBounds.top - gridPadding) / cellH).toInt().coerceIn(0, layout.rows - 1)
+                vm.moveOnHome(key, pagerState.currentPage, col, row)
+            }
+        }
+    }
+
+    // Holding a dragged icon at the left or right edge flips the page, so it can be carried across pages.
+    val edge = if (drag.key == null) 0 else when {
+        drag.pos.x < gridBounds.left + edgeZone -> -1
+        drag.pos.x > gridBounds.right - edgeZone -> 1
+        else -> 0
+    }
+    LaunchedEffect(edge) {
+        if (edge != 0) {
+            delay(500)
+            while (true) {
+                val target = pagerState.currentPage + edge
+                if (target in 0 until pagerState.pageCount) pagerState.animateScrollToPage(target)
+                delay(800)
+            }
+        }
+    }
+
+    Box(Modifier.fillMaxSize()) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .safeDrawingPadding()
+                // Swipe up anywhere on the home screen opens the drawer. Sideways swipes still go to the pager.
+                .pointerInput(Unit) {
+                    var total = 0f
+                    detectVerticalDragGestures(
+                        onDragStart = { total = 0f },
+                        onDragEnd = { if (total < -swipeThreshold && drag.key == null) vm.openDrawer() },
+                        onDragCancel = { total = 0f },
+                    ) { _, dy -> total += dy }
+                }
+        ) {
+            HorizontalPager(
+                state = pagerState,
+                userScrollEnabled = drag.key == null,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .onGloballyPositioned { gridBounds = it.boundsInRoot() },
+            ) { page ->
+                Column(Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 8.dp)) {
+                    for (row in 0 until layout.rows) {
+                        Row(Modifier.weight(1f).fillMaxWidth()) {
+                            for (col in 0 until layout.columns) {
+                                Box(Modifier.weight(1f).fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    layout.itemAt(page, col, row)?.let { home.apps[it.key] }
+                                        ?.let { HomeIcon(it, vm, drag, ::drop) }
+                                }
                             }
                         }
                     }
                 }
             }
+            PageDots(pagerState.pageCount, pagerState.currentPage, onTap = vm::openSearch)
+            // The dock stays put while pages change.
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp)
+                    .height(84.dp)
+                    .background(Color.White.copy(alpha = 0.14f), RoundedCornerShape(28.dp))
+                    .onGloballyPositioned { dockBounds = it.boundsInRoot() },
+            ) {
+                for (col in 0 until layout.columns) {
+                    Box(Modifier.weight(1f).fillMaxSize(), contentAlignment = Alignment.Center) {
+                        layout.itemAt(HomeLayout.DOCK, col, 0)?.let { home.apps[it.key] }
+                            ?.let { HomeIcon(it, vm, drag, ::drop) }
+                    }
+                }
+            }
         }
-        PageDots(pagerState.pageCount, pagerState.currentPage, onTap = vm::openSearch)
+
+        // The icon under the finger while dragging.
+        val dragged = drag.key?.let { home.apps[it] }
+        if (dragged != null && drag.moved) {
+            val icon = rememberIcon(dragged, vm.repository, HomeIconSize)
+            val half = with(density) { HomeIconSize.toPx() / 2 }
+            icon?.let {
+                Image(
+                    it,
+                    contentDescription = null,
+                    modifier = Modifier
+                        .size(HomeIconSize)
+                        .offset { IntOffset((drag.pos.x - half).roundToInt(), (drag.pos.y - half).roundToInt()) }
+                        .scale(1.15f),
+                )
+            }
+        }
     }
 }
 
@@ -172,16 +277,40 @@ private fun PageDots(count: Int, current: Int, onTap: () -> Unit) {
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+/**
+ * A home screen icon. Tap launches it. Long-press and drag moves it; long-press and release
+ * without moving opens its menu.
+ */
 @Composable
-private fun HomeIcon(app: AppEntry, vm: LauncherViewModel) {
+private fun HomeIcon(app: AppEntry, vm: LauncherViewModel, drag: DragState, onDrop: () -> Unit) {
     var menuOpen by remember { mutableStateOf(false) }
+    var rootPos by remember { mutableStateOf(Offset.Zero) }
     val icon = rememberIcon(app, vm.repository, HomeIconSize)
-    Box {
+    Box(Modifier.onGloballyPositioned { rootPos = it.positionInRoot() }) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier
-                .combinedClickable(onClick = { vm.launch(app) }, onLongClick = { menuOpen = true })
+                .alpha(if (drag.key == app.key && drag.moved) 0f else 1f)
+                .clickable { vm.launch(app) }
+                .pointerInput(app.key) {
+                    detectDragGesturesAfterLongPress(
+                        onDragStart = { start ->
+                            drag.key = app.key
+                            drag.pos = rootPos + start
+                            drag.travel = 0f
+                        },
+                        onDrag = { change, amount ->
+                            change.consume()
+                            drag.pos += amount
+                            drag.travel += amount.getDistance()
+                        },
+                        onDragEnd = {
+                            if (drag.moved) onDrop() else menuOpen = true
+                            drag.key = null
+                        },
+                        onDragCancel = { drag.key = null },
+                    )
+                }
                 .padding(4.dp),
         ) {
             val bmp = icon

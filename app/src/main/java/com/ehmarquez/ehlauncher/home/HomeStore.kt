@@ -25,6 +25,8 @@ class HomeStore(context: Context) {
 
     fun remove(key: String) = update(_layout.value.without(key))
 
+    fun move(key: String, page: Int, col: Int, row: Int) = update(_layout.value.moved(key, page, col, row))
+
     private fun update(next: HomeLayout) {
         if (next == _layout.value) return
         _layout.value = next

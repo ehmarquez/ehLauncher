@@ -124,6 +124,8 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
 
     fun removeFromHome(entry: AppEntry) = homeStore.remove(entry.key)
 
+    fun moveOnHome(key: String, page: Int, col: Int, row: Int) = homeStore.move(key, page, col, row)
+
     fun launch(entry: AppEntry, bounds: Rect? = null) {
         if (repository.launch(entry, bounds)) {
             usage.recordLaunch(entry.key)

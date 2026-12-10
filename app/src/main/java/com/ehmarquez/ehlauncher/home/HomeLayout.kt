@@ -13,7 +13,7 @@ data class HomeLayout(
     val items: List<HomeItem> = emptyList(),
 ) {
     /** Always at least one page, so an empty home still shows a page. */
-    val pageCount: Int get() = (items.maxOfOrNull { it.page } ?: 0) + 1
+    val pageCount: Int get() = (items.filter { it.page >= 0 }.maxOfOrNull { it.page } ?: 0) + 1
 
     fun contains(key: String): Boolean = items.any { it.key == key }
 
@@ -35,6 +35,25 @@ data class HomeLayout(
         }
     }
 
+    /**
+     * Moves [key] to the given cell. Dropping on an occupied cell swaps the two icons.
+     * [page] is [DOCK] for the dock row. Anything outside the grid leaves the layout as it is.
+     */
+    fun moved(key: String, page: Int, col: Int, row: Int): HomeLayout {
+        val me = items.firstOrNull { it.key == key } ?: return this
+        val inGrid = col in 0 until columns && if (page == DOCK) row == 0 else page in 0 until pageCount && row in 0 until rows
+        if (!inGrid) return this
+        if (me.page == page && me.col == col && me.row == row) return this
+        val other = itemAt(page, col, row)
+        return copy(items = items.map {
+            when {
+                it.key == key -> it.copy(page = page, col = col, row = row)
+                other != null && it.key == other.key -> it.copy(page = me.page, col = me.col, row = me.row)
+                else -> it
+            }
+        })
+    }
+
     fun without(key: String): HomeLayout = copy(items = items.filterNot { it.key == key })
 
     /** One line per icon: key, page, column, row, tab separated. App keys never contain tabs. */
@@ -42,6 +61,9 @@ data class HomeLayout(
         items.joinToString("\n") { "${it.key}\t${it.page}\t${it.col}\t${it.row}" }
 
     companion object {
+        /** Page number for the dock, a single row of [columns] slots shown on every page. */
+        const val DOCK = -1
+
         const val DEFAULT_COLUMNS = 5
         const val DEFAULT_ROWS = 7
 
@@ -55,7 +77,8 @@ data class HomeLayout(
                 val page = p[1].toIntOrNull() ?: continue
                 val col = p[2].toIntOrNull() ?: continue
                 val row = p[3].toIntOrNull() ?: continue
-                if (page < 0 || col !in 0 until columns || row !in 0 until rows) continue
+                if (page < DOCK || col !in 0 until columns || row !in 0 until rows) continue
+                if (page == DOCK && row != 0) continue
                 if (!seen.add(Triple(page, col, row))) continue
                 items += HomeItem(p[0], page, col, row)
             }
